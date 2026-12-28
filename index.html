@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>CanPulse</title>
+    <!-- Tailwind CSS via CDN — gives a nice styling without writing custom CSS files -->
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+
+<!-- White background, black text, centered layout -->
+<body class="bg-white text-black min-h-screen flex flex-col items-center py-16 px-4">
+
+    <!-- Centered container that holds everything on the page -->
+    <div class="w-full max-w-xl text-center">
+
+        <!-- Main title, with the Canadian flag emoji next to it -->
+        <h1 class="text-4xl font-bold mb-2 flex items-center justify-center gap-2">
+            CanPulse <img src="https://flagcdn.com/24x18/ca.png" alt="Canada flag" class="inline-block">
+        </h1>
+
+        <!-- friendly subtitle -->
+        <p class="text-gray-500 mb-10">Check the current CAD to USD exchange rate</p>
+
+        <!-- Date input box -->
+        <div class="mb-2">
+            <input type="text" id="start-date" placeholder="YYYY-MM-DD"
+                   class="border border-gray-300 rounded-lg px-4 py-3 w-64 text-center
+                          shadow-sm focus:outline-none focus:ring-2 focus:ring-black transition">
+        </div>
+
+        <!-- Error message area — empty by default, filled with red text when there's a problem -->
+        <p id="error-message" class="text-red-600 text-sm font-medium mb-6 h-4"></p>
+
+        <!-- Button that triggers the fetch -->
+        <button onclick="getRates()"
+                class="bg-black text-white font-semibold py-3 px-8 rounded-lg shadow-md
+                       hover:bg-gray-800 hover:shadow-lg active:scale-95 transition">
+            Get Live Alberta Market Rates
+        </button>
+
+        <!-- Results section, hidden until there's data to show -->
+        <div class="mt-10 text-left">
+
+            <!-- Column headers — only meaningful once there's data, but always visible for context -->
+            <div class="flex justify-between border-b-2 border-black pb-2 mb-2 font-semibold text-sm uppercase tracking-wide">
+                <span>Date</span>
+                <span>Exchange Rate (USD → CAD)</span>
+            </div>
+
+            <!-- Empty list — filled in with rows of data after fetching -->
+            <ul id="results" class="divide-y divide-gray-200"></ul>
+        </div>
+
+    </div>
+
+    <script>
+        async function getRates() {
+            // Grab whatever the user typed into the date input box
+            const startDate = document.getElementById("start-date").value;
+            const errorBox = document.getElementById("error-message");
+            const list = document.getElementById("results");
+
+            // Clear any previous error and previous results before trying again
+            errorBox.textContent = "";
+            list.innerHTML = "";
+
+            // Call our FastAPI /rates endpoint, inserting the user's typed date
+            const response = await fetch(`/rates?start_date=${startDate}`);
+
+            // Check if the response was NOT successful (status codes 400+ mean an error occurred)
+            if (!response.ok) {
+                // Read the specific error message our API sent back
+                const errorData = await response.json();
+                // Display it in red, right below the input box
+                errorBox.textContent = errorData.detail;
+                return; // Stop here — don't try to process results that don't exist
+            }
+
+            // If we got here, the request succeeded — process and display the data
+            const data = await response.json();
+
+            data.forEach(item => {
+                // Create a row for each date/rate pair
+                const li = document.createElement("li");
+                li.className = "flex justify-between py-2 text-sm";
+
+                // Build the row's content: date on the left, rate on the right
+                li.innerHTML = `
+                    <span class="text-gray-700">${item.date}</span>
+                    <span class="font-medium">${item.rate}</span>
+                `;
+
+                list.appendChild(li);
+            });
+        }
+    </script>
+
+</body>
+</html>
