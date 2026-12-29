@@ -37,7 +37,7 @@ def insert_rates(conn, rows, source="valet"):
 
     # INSERT OR IGNORE skips any date that's already in the table (no duplicates)
     # The ? marks are placeholders: the real values are passed in separately,
-    # which keeps the SQL safe from SQL injection
+    # which keeps the SQL safe from SQL injection" input is ran as sql code eg -- hackers use
     conn.executemany(
         "INSERT OR IGNORE INTO rates (date, rate, source) VALUES (?, ?, ?)",
         [(row["date"], row["rate"], source) for row in rows],

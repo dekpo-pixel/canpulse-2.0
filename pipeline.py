@@ -1,84 +1,103 @@
-# Import the requests library to make calls to web APIs and the csv library to write data to a CSV file
+# pipeline.py: the Extract and Transform steps, plus one function that runs the full ETL
 import requests
-import csv
-from datetime import datetime #import datetime to get the current date and time for the start_date parameter in the API call
+from datetime import datetime
 
-# Checks whether the user's input is a valid date in YYYY-MM-DD format
-# Checks the date and returns a specific error message, or None if it's valid
+# Borrow the database functions from db.py
+from db import get_connection, create_table, insert_rates
+
+# The Bank of Canada API address for USD/CAD rates (from their docs)
+BASE_URL = "https://www.bankofcanada.ca/valet/observations/FXUSDCAD/json"
+
+
+# Checks whether the input is a valid date in YYYY-MM-DD format
+# Returns a specific error message, or None if the date is valid
 def validate_date(date_string):
     try:
-        # Try to convert the string into an actual date object
+        # Try to turn the text into a real date
         input_date = datetime.strptime(date_string, "%Y-%m-%d")
     except ValueError:
-        # Format was wrong — this is the first specific error case
-        return "Invalid format"
-    
-    # Check separately if it's a future date — the second specific error case
+        # Wrong format, or an impossible date like month 13
+        return "Invalid format. Please use YYYY-MM-DD, e.g. 2025-08-25"
+
+    # Reject dates in the future, since there are no rates for them yet
     if input_date > datetime.now():
         return "Use a current date"
-    
-    # No problems found — return None to mean "this date is valid"
+
+    # No problems found
     return None
-    
-# This function fetches the USD/CAD exchange rate data from the Bank of Canada's API
+
+
+# EXTRACT: fetch USD/CAD rates from the Bank of Canada API
+# New in 2.0: a timeout, a status-code check and clear error messages
 def fetch_data(start_date):
-    # Build the URL using the user-provided start date
-    url = f"https://www.bankofcanada.ca/valet/observations/FXUSDCAD/json?start_date={start_date}"
-    #implemented start date to get data over a period of time.
-   
-    # Send a GET request to that URL (basically asking the API for data)
-    # The result doesn't come back as the raw data yet but as a "response" object
-    response = requests.get(url)
-    
-    # .json() converts the response into a Python dictionary/list
-    # now it can be worked with like normal Python data
-    data = response.json()
-    
-    # Send the data back to the user that called this function
-    return data 
+    url = f"{BASE_URL}?start_date={start_date}"
 
-# what the raw data looks like:
-#raw_data_example ={
-#    "terms": {...},        # ignored data
- #   "seriesDetail": {...}, # ignored data
-  #  "observations": [
-   #     {"d": "2025-08-25", "FXUSDCAD": {"v": "1.3835"}},
-    #    {"d": "2025-08-26", "FXUSDCAD": {"v": "1.3837"}},
-     #   {"d": "2025-08-27", "FXUSDCAD": {"v": "1.3821"}},
-        #many more entries like this
-    #]
-#}
+    try:
+        # Give up if the Bank of Canada hasn't answered within 10 seconds
+        response = requests.get(url, timeout=10)
+        # Raise an error if the status code is an error (4xx or 5xx)
+        response.raise_for_status()
+    except requests.exceptions.Timeout:
+        raise RuntimeError("The Bank of Canada took too long to respond. Try again later.")
+    except requests.exceptions.ConnectionError:
+        raise RuntimeError("Couldn't connect to the Bank of Canada. Check your internet connection.")
+    except requests.exceptions.HTTPError:
+        raise RuntimeError(f"The Bank of Canada returned an error (status {response.status_code}).")
 
-# Takes the raw API response and extracts just the useful, cleaned data
+    # Turn the JSON text into a Python dictionary
+    return response.json()
+
+
+# What the raw data from the Bank of Canada looks like:
+# raw_data = {
+#     "terms": {...},          # ignored
+#     "seriesDetail": {...},   # ignored
+#     "observations": [
+#         {"d": "2025-08-25", "FXUSDCAD": {"v": "1.3835"}},
+#         {"d": "2025-08-26", "FXUSDCAD": {"v": "1.3837"}},
+#         {"d": "2025-08-27", "FXUSDCAD": {}},              # a bad day: no "v"
+#         ...many more entries like this
+#     ]
+# }
+#
+# What we turn it into:
+# [
+#     {"date": "2025-08-25", "rate": 1.3835},
+#     {"date": "2025-08-26", "rate": 1.3837}
+# ]                                                         # the bad day is skipped
+
+# TRANSFORM: flatten the nested API response into [{"date": ..., "rate": ...}]
 def clean_data(raw_data):
     cleaned = []
-    
-    # Grab just the list of daily observations from the raw data
-    observations = raw_data["observations"]
-    
-    # Go through each day's record one at a time
-    for entry in observations:
-        # Get the date (already a clean string, no changes needed)
-        date = entry["d"]
-        
-        # Get the exchange rate value and convert it from a string to a float so math can be done.
-        rate = float(entry["FXUSDCAD"]["v"])
-        
-        # Add this cleaned date+rate pair to our results list
-        cleaned.append({"date": date, "rate": rate})
-    
+
+    # Grab the list under "observations"
+    # .get() returns an empty list [] instead of crashing if "observations" is missing
+    for entry in raw_data.get("observations", []):
+        # entry looks like: {"d": "2025-08-25", "FXUSDCAD": {"v": "1.3835"}}
+
+        # Step 1: entry.get("FXUSDCAD", {})  -> {"v": "1.3835"}  
+        # Step 2: .get("v")                  -> "1.3835" or none if missing
+        value = entry.get("FXUSDCAD", {}).get("v")
+
+        # A bad day like {"d": "2025-08-27", "FXUSDCAD": {}} gives value = None
+        # continue = skip this day and move on to the next one
+        if value is None:
+            continue
+
+        # Turn the text "1.3835" into the number 1.3835 and add the clean row
+        cleaned.append({"date": entry["d"], "rate": float(value)})
+
     return cleaned
 
+# The full ETL in one call: extract, transform, load into SQLite
+# Returns (new days saved, total days fetched)
+def run_pipeline(start_date):
+    conn = get_connection()     # open the database
+    create_table(conn)          # make sure the table exists
 
-# Takes the cleaned data and writes it to a CSV file
-def save_data(cleaned_data, filename="exchange_rates.csv"):
-    # newline="" prevents extra blank lines from appearing on Windows
-    with open(filename, "w", newline="") as file:
-        # DictWriter to write dictionaries directly as CSV rows
-        writer = csv.DictWriter(file, fieldnames=["date", "rate"])
-        
-        # Write the header row (column titles) first
-        writer.writeheader()
-        
-        # Write one row for every entry in our cleaned data
-        writer.writerows(cleaned_data) 
+    raw = fetch_data(start_date)          # E: extract
+    cleaned = clean_data(raw)             # T: transform
+    added = insert_rates(conn, cleaned)   # L: load
+
+    conn.close()                # close the database
+    return added, len(cleaned)
