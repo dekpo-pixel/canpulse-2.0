@@ -1,3 +1,5 @@
 __pycache__/
 *.pyc
 #This tells Git to ignore the __pycache__ folder and any .pyc files entirely 
+# The database is created by running the pipeline, so it isn't stored in Git
+canpulse.db

@@ -29,3 +29,22 @@ def create_table(conn):
 
     # commit() actually saves the change to the file
     conn.commit()
+# Saves cleaned rates into the database and returns how many were NEW
+# rows looks like: [{"date": "2025-08-25", "rate": 1.3835}, ...]
+def insert_rates(conn, rows, source="valet"):
+    # Remember the total number of changes before we insert anything
+    before = conn.total_changes
+
+    # INSERT OR IGNORE skips any date that's already in the table (no duplicates)
+    # The ? marks are placeholders: the real values are passed in separately,
+    # which keeps the SQL safe from SQL injection
+    conn.executemany(
+        "INSERT OR IGNORE INTO rates (date, rate, source) VALUES (?, ?, ?)",
+        [(row["date"], row["rate"], source) for row in rows],
+    )
+
+    # Save the changes to the file
+    conn.commit()
+
+    # After minus before = how many rows were actually added
+    return conn.total_changes - before
