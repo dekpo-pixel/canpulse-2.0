@@ -2,98 +2,576 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>CanPulse</title>
-    <!-- Tailwind CSS via CDN — gives a nice styling without writing custom CSS files -->
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>CanPulse 2.0</title>
+
+    <!-- Fonts: Space Grotesk for headings and numbers, Inter for everything else -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS via CDN: styling with classes instead of writing a CSS file -->
     <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Chart.js: draws the line and bar charts -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+
+    <style>
+        /* Colour palette: ice background, deep ink, one hot-pink accent */
+        :root { --ice: #dff1f7; --ink: #06222e; --pink: #ff2e7e; --line: #b8d9e4; }
+        body { font-family: Inter, system-ui, sans-serif; background: var(--ice); color: var(--ink); }
+        .display { font-family: "Space Grotesk", sans-serif; }
+        .card { background: #fff; border: 1px solid var(--line); border-radius: 16px; }
+        .tab { padding: 8px 14px; border-radius: 999px; font-weight: 600; font-size: 14px; border: 1px solid var(--line); background: #fff; }
+        .tab.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+        .chip { padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; border: 1px solid var(--line); }
+        .chip:hover, .tab:hover { border-color: var(--ink); }
+        input[type=date], select { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 16px; background: #fff; }
+        input:focus, select:focus, button:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th { text-align: left; font-weight: 600; padding: 8px 10px; border-bottom: 2px solid var(--ink); white-space: nowrap; }
+        td { padding: 7px 10px; border-bottom: 1px solid #e6f0f4; white-space: nowrap; }
+        .up { color: #c4124f; }      /* rate up = CAD weaker */
+        .down { color: #0b7a4b; }    /* rate down = CAD stronger */
+    </style>
 </head>
 
-<!-- White background, black text, centered layout -->
-<body class="bg-white text-black min-h-screen flex flex-col items-center py-16 px-4">
+<body class="min-h-screen">
 
-    <!-- Centered container that holds everything on the page -->
-    <div class="w-full max-w-xl text-center">
-
-        <!-- Main title, with the Canadian flag emoji next to it -->
-        <h1 class="text-4xl font-bold mb-2 flex items-center justify-center gap-2">
-            CanPulse <img src="https://flagcdn.com/24x18/ca.png" alt="Canada flag" class="inline-block">
-        </h1>
-
-        <!-- friendly subtitle -->
-        <p class="text-gray-500 mb-10">Check the current CAD to USD exchange rate</p>
-
-        <!-- Date input box -->
-        <div class="mb-2">
-            <input type="text" id="start-date" placeholder="YYYY-MM-DD"
-                   class="border border-gray-300 rounded-lg px-4 py-3 w-64 text-center
-                          shadow-sm focus:outline-none focus:ring-2 focus:ring-black transition">
-        </div>
-
-        <!-- Error message area — empty by default, filled with red text when there's a problem -->
-        <p id="error-message" class="text-red-600 text-sm font-medium mb-6 h-4"></p>
-
-        <!-- Button that triggers the fetch -->
-        <button onclick="getRates()"
-                class="bg-black text-white font-semibold py-3 px-8 rounded-lg shadow-md
-                       hover:bg-gray-800 hover:shadow-lg active:scale-95 transition">
-            Get Live Alberta Market Rates
-        </button>
-
-        <!-- Results section, hidden until there's data to show -->
-        <div class="mt-10 text-left">
-
-            <!-- Column headers — only meaningful once there's data, but always visible for context -->
-            <div class="flex justify-between border-b-2 border-black pb-2 mb-2 font-semibold text-sm uppercase tracking-wide">
-                <span>Date</span>
-                <span>Exchange Rate (USD → CAD)</span>
+    <!-- ===================== HEADER ===================== -->
+    <header style="background: var(--ink);" class="text-white">
+        <div class="max-w-6xl mx-auto px-4 py-10 flex flex-wrap items-end justify-between gap-6">
+            <div>
+                <h1 class="display text-4xl md:text-5xl font-bold flex items-center gap-3">
+                    CanPulse 2.0
+                    <img src="https://flagcdn.com/32x24/ca.png" alt="Canada flag" class="inline-block">
+                </h1>
+                <p class="mt-3 text-white/80 max-w-xl">
+                    USD &rarr; CAD exchange rates from the Bank of Canada, stored in SQLite and analyzed with SQL.
+                </p>
+                <!-- Filled in by JavaScript: "2,490 days stored · 2017-01-03 → 2026-12-24" -->
+                <p id="status" class="mt-2 text-sm text-white/60">Loading&hellip;</p>
             </div>
 
-            <!-- Empty list — filled in with rows of data after fetching -->
-            <ul id="results" class="divide-y divide-gray-200"></ul>
+            <!-- Update data: calls POST /refresh to fetch any new days from the Bank of Canada -->
+            <div class="text-right">
+                <button id="refresh-btn" onclick="refreshData()"
+                        class="font-semibold px-5 py-3 rounded-xl text-white shadow-md hover:opacity-90 active:scale-95 transition"
+                        style="background: var(--pink);">
+                    &#x21bb; Update data
+                </button>
+                <p id="refresh-msg" class="mt-2 text-sm text-white/70 h-5"></p>
+            </div>
         </div>
+    </header>
 
-    </div>
+    <main class="max-w-6xl mx-auto px-4 py-8 space-y-8">
+
+        <!-- ===================== KEY NUMBERS ===================== -->
+        <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div class="card p-5">
+                <p class="text-sm text-slate-500">Latest rate</p>
+                <p id="kpi-latest" class="display text-3xl font-bold mt-1">&ndash;</p>
+                <p id="kpi-latest-date" class="text-sm text-slate-500 mt-1"></p>
+            </div>
+            <div class="card p-5">
+                <p class="text-sm text-slate-500">30-day average</p>
+                <p id="kpi-avg" class="display text-3xl font-bold mt-1">&ndash;</p>
+                <p id="kpi-avg-note" class="text-sm mt-1"></p>
+            </div>
+            <div class="card p-5">
+                <p class="text-sm text-slate-500">CAD strongest ever</p>
+                <p id="kpi-strong" class="display text-3xl font-bold mt-1 down">&ndash;</p>
+                <p id="kpi-strong-date" class="text-sm text-slate-500 mt-1"></p>
+            </div>
+            <div class="card p-5">
+                <p class="text-sm text-slate-500">CAD weakest ever</p>
+                <p id="kpi-weak" class="display text-3xl font-bold mt-1 up">&ndash;</p>
+                <p id="kpi-weak-date" class="text-sm text-slate-500 mt-1"></p>
+            </div>
+        </section>
+
+        <!-- How to read the numbers -->
+        <p class="text-sm bg-white/60 border rounded-xl px-4 py-3" style="border-color: var(--line);">
+            <strong>How to read it:</strong> the rate is how many Canadian dollars it takes to buy 1 US dollar.
+            A <span class="up font-semibold">higher rate</span> means a <span class="up font-semibold">weaker</span> Canadian dollar,
+            and a <span class="down font-semibold">lower rate</span> means a <span class="down font-semibold">stronger</span> one.
+        </p>
+
+        <!-- ===================== RATE EXPLORER ===================== -->
+        <section class="card p-6">
+            <div class="flex flex-wrap items-end justify-between gap-4 mb-5">
+                <div>
+                    <h2 class="display text-2xl font-bold">Rate explorer</h2>
+                    <p class="text-sm text-slate-500">Pick a date range to chart the daily rate.</p>
+                </div>
+
+                <!-- Quick ranges: one click instead of picking dates -->
+                <div class="flex flex-wrap gap-2">
+                    <button class="chip" onclick="quickRange(30)">1M</button>
+                    <button class="chip" onclick="quickRange(182)">6M</button>
+                    <button class="chip" onclick="quickRange(365)">1Y</button>
+                    <button class="chip" onclick="quickRange(365 * 5)">5Y</button>
+                    <button class="chip" onclick="quickRange(null)">All</button>
+                </div>
+            </div>
+
+            <!-- Date pickers: users click a calendar instead of typing (new in 2.0) -->
+            <div class="flex flex-wrap items-end gap-3">
+                <label class="text-sm font-medium">Start date<br>
+                    <input type="date" id="start-date" class="mt-1">
+                </label>
+                <label class="text-sm font-medium">End date <span class="text-slate-400">(optional)</span><br>
+                    <input type="date" id="end-date" class="mt-1">
+                </label>
+                <button onclick="getRates()"
+                        class="font-semibold py-3 px-6 rounded-xl text-white shadow-md hover:opacity-90 active:scale-95 transition"
+                        style="background: var(--ink);">
+                    Get rates
+                </button>
+            </div>
+
+            <!-- Error message area: empty by default, red text when there's a problem -->
+            <p id="error-message" class="text-red-600 text-sm font-medium mt-3 min-h-[1.25rem]"></p>
+
+            <!-- Chart + a short summary of the selected range -->
+            <p id="range-summary" class="text-sm text-slate-600 mb-2"></p>
+            <div class="relative h-72">
+                <canvas id="rates-chart"></canvas>
+            </div>
+
+            <!-- The raw numbers, hidden until the user opens them -->
+            <details class="mt-4">
+                <summary class="cursor-pointer text-sm font-semibold">Show daily rates table</summary>
+                <div id="rates-table" class="mt-3 max-h-80 overflow-auto"></div>
+            </details>
+        </section>
+
+        <!-- ===================== INSIGHTS (the 7 SQL metrics) ===================== -->
+        <section class="card p-6">
+            <h2 class="display text-2xl font-bold">Insights</h2>
+            <p class="text-sm text-slate-500 mb-4">Each tab runs one SQL query on the full history in the database.</p>
+
+            <!-- Tabs: one per metric -->
+            <div id="tabs" class="flex flex-wrap gap-2 mb-5">
+                <button class="tab" data-tab="yearly">Yearly summary</button>
+                <button class="tab" data-tab="monthly">Monthly</button>
+                <button class="tab" data-tab="extremes">Extremes</button>
+                <button class="tab" data-tab="moves">Biggest moves</button>
+                <button class="tab" data-tab="change">Year-over-year</button>
+                <button class="tab" data-tab="rolling">30-day trend</button>
+                <button class="tab" data-tab="weekday">Weekdays</button>
+            </div>
+
+            <!-- Year dropdown, only shown on the Monthly tab -->
+            <div id="year-picker" class="hidden mb-4">
+                <label class="text-sm font-medium">Year
+                    <select id="year-select" class="ml-2" onchange="showTab('monthly')"></select>
+                </label>
+            </div>
+
+            <!-- What the current tab means -->
+            <p id="insight-note" class="text-sm text-slate-600 mb-3"></p>
+            <p id="insight-error" class="text-red-600 text-sm font-medium"></p>
+
+            <div class="relative h-72 mb-5" id="insight-chart-box">
+                <canvas id="insight-chart"></canvas>
+            </div>
+            <div id="insight-table" class="overflow-auto"></div>
+        </section>
+    </main>
+
+    <footer class="max-w-6xl mx-auto px-4 pb-10 text-sm text-slate-500">
+        Data: Bank of Canada Valet API &middot; Built by David Ekpo &middot;
+        API docs at <a href="/docs" class="underline">/docs</a>
+    </footer>
 
     <script>
+        // =================================================================
+        // HOW THIS PAGE WORKS
+        // The page never touches the database directly. It only calls our
+        // own API endpoints (in api.py) with fetch(), gets JSON back, and
+        // turns that JSON into numbers, charts and tables on the screen.
+        //   /summary              -> header status line + latest rate card
+        //   /stats/rolling-average -> 30-day average card + 30-day trend tab
+        //   /stats/extremes        -> strongest/weakest cards + Extremes tab
+        //   /rates                 -> the Rate explorer chart and table
+        //   POST /refresh          -> the "Update data" button
+        //   /stats/...             -> one Insights tab each
+        // =================================================================
+
+
+        // -----------------------------------------------------------------
+        // Small helpers used everywhere on the page
+        // -----------------------------------------------------------------
+
+        // Shortcut: $("status") instead of document.getElementById("status")
+        const $ = (id) => document.getElementById(id);
+
+        // Escape text before putting it into HTML, so data can never be read as code
+        // (e.g. a "<" in the data shows as a "<" character instead of starting an HTML tag)
+        function esc(value) {
+            return String(value).replace(/[&<>"']/g, (c) =>
+                ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+        }
+
+        // Call one of our API endpoints and return the JSON (JavaScript's version of requests.get).
+        // If the API sends an error (400/404/502), throw it with the API's own "detail" message,
+        // so whoever called api() can show that exact message in red.
+        async function api(path, options) {
+            const response = await fetch(path, options);   // send the request, wait for the answer
+            const data = await response.json();            // turn the JSON text into a JavaScript object
+            if (!response.ok) {                            // ok = status 200-299
+                // Our own errors send detail as text. FastAPI's automatic checks
+                // (e.g. a missing or out-of-range parameter) send a list, so take the first message.
+                const detail = Array.isArray(data.detail) ? data.detail[0].msg : data.detail;
+                throw new Error(detail || "Something went wrong");
+            }
+            return data;
+        }
+
+        // Today's date as YYYY-MM-DD in local time (date pickers use this format)
+        function todayString() {
+            const d = new Date();
+            const pad = (n) => String(n).padStart(2, "0");   // 7 -> "07"
+            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;  // months start at 0 in JavaScript
+        }
+
+        // Build an HTML table from a list of objects like [{"year": "2025", "avg_rate": 1.39}, ...]
+        // The keys of the first row become the column headers.
+        function makeTable(rows, labels) {
+            if (!rows.length) return "<p class='text-sm text-slate-500'>No data.</p>";
+            const keys = Object.keys(rows[0]);                                     // e.g. ["year", "avg_rate", ...]
+            const head = keys.map((k) => `<th>${esc(labels[k] || k)}</th>`).join("");
+            const body = rows.map((row) => "<tr>" + keys.map((k) => {
+                const v = row[k];
+                // Colour the change columns: positive = CAD weaker (red), negative = CAD stronger (green)
+                const cls = (k === "change" || k === "pct_change") && v !== null
+                    ? (v > 0 ? "up" : v < 0 ? "down" : "") : "";
+                // null shows as a dash, percentages get a % sign
+                const text = v === null ? "–" : (k === "pct_change" ? v + "%" : v);
+                return `<td class="${cls}">${esc(text)}</td>`;
+            }).join("") + "</tr>").join("");
+            return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+        }
+
+        // Friendly column names for the tables (API key -> what the user sees)
+        const LABELS = {
+            year: "Year", month: "Month", date: "Date", rate: "Rate", avg_rate: "Average",
+            low: "Low", high: "High", swing: "Swing", trading_days: "Trading days",
+            label: "", prev_rate: "Previous day", change: "Change", pct_change: "Change %",
+            first_rate: "First day", last_rate: "Last day", rolling_30d_avg: "30-day average",
+            weekday: "Weekday", days: "Days",
+        };
+
+        // The two charts on the page. We keep them in variables so the old chart
+        // can be destroyed before a new one is drawn on the same canvas.
+        let ratesChart = null;      // Rate explorer chart
+        let insightChart = null;    // Insights tab chart
+
+        // Shared chart look (colours match the CSS palette at the top)
+        const INK = "#06222e", PINK = "#ff2e7e", GRID = "#e6f0f4";
+        function chartOptions(extra) {
+            return Object.assign({
+                responsive: true,                                   // resize with the window
+                maintainAspectRatio: false,                         // fill the box height we gave it
+                interaction: { mode: "index", intersect: false },   // hover anywhere on a date to see its value
+                plugins: { legend: { display: false } },            // no legend unless a chart asks for one
+                scales: {
+                    x: { grid: { display: false }, ticks: { maxTicksLimit: 8, color: "#55707c" } },
+                    y: { grid: { color: GRID }, ticks: { color: "#55707c" } },
+                },
+            }, extra || {});
+        }
+
+
+        // -----------------------------------------------------------------
+        // Header status line + the 4 key-number cards
+        // -----------------------------------------------------------------
+
+        async function loadOverview() {
+            try {
+                // GET /summary -> {"days": 2490, "first_date": ..., "latest_date": ..., "latest_rate": ...}
+                const summary = await api("/summary");
+                if (!summary.days) {
+                    $("status").textContent = "No data yet. Click Update data to load rates.";
+                    return null;
+                }
+                $("status").textContent =
+                    `${summary.days.toLocaleString()} days stored · ${summary.first_date} → ${summary.latest_date}`;
+                $("kpi-latest").textContent = summary.latest_rate.toFixed(4);   // 4 decimal places
+                $("kpi-latest-date").textContent = summary.latest_date;
+
+                // 30-day average card: limit=1 gives just the newest day's rolling average
+                const rolling = await api("/stats/rolling-average?limit=1");
+                if (rolling.length) {
+                    const avg = rolling[0].rolling_30d_avg;
+                    $("kpi-avg").textContent = avg.toFixed(4);
+                    // Compare today with the recent trend (higher rate = weaker CAD)
+                    const note = $("kpi-avg-note");
+                    if (summary.latest_rate > avg) {
+                        note.textContent = "Latest is above average: CAD weakening";
+                        note.className = "text-sm mt-1 up";
+                    } else {
+                        note.textContent = "Latest is below average: CAD strengthening";
+                        note.className = "text-sm mt-1 down";
+                    }
+                }
+
+                // Strongest/weakest cards: /stats/extremes returns two rows with a "label"
+                const extremes = await api("/stats/extremes");
+                for (const e of extremes) {
+                    const strong = e.label === "CAD strongest";
+                    $(strong ? "kpi-strong" : "kpi-weak").textContent = e.rate.toFixed(4);
+                    $(strong ? "kpi-strong-date" : "kpi-weak-date").textContent = e.date;
+                }
+                return summary;
+            } catch (err) {
+                // e.g. the server isn't running: show the message instead of breaking the page
+                $("status").textContent = err.message;
+                return null;
+            }
+        }
+
+
+        // -----------------------------------------------------------------
+        // "Update data" button -> POST /refresh
+        // -----------------------------------------------------------------
+
+        async function refreshData() {
+            const btn = $("refresh-btn");
+            const msg = $("refresh-msg");
+            btn.disabled = true;                                   // stop double-clicks while it runs
+            msg.textContent = "Fetching from the Bank of Canada…";
+            try {
+                // Start from the latest stored day (or 2017 if the database is empty).
+                // Re-fetching the latest day is safe: duplicates are skipped by INSERT OR IGNORE.
+                const summary = await api("/summary");
+                const start = summary.latest_date || "2017-01-01";
+                // POST, because this endpoint creates new data (REST)
+                const result = await api(`/refresh?start_date=${start}`, { method: "POST" });
+                msg.textContent = result.added
+                    ? `Added ${result.added} new day(s).`
+                    : "Already up to date.";
+                // Reload the numbers so the page shows the new data straight away
+                await loadOverview();
+                await loadYears();
+            } catch (err) {
+                msg.textContent = err.message;   // e.g. the 502 "Couldn't connect to the Bank of Canada"
+            } finally {
+                btn.disabled = false;            // finally = runs whether it worked or failed
+            }
+        }
+
+
+        // -----------------------------------------------------------------
+        // Rate explorer: date pickers, quick ranges, chart and table
+        // -----------------------------------------------------------------
+
+        // Quick range buttons (1M, 6M, 1Y, 5Y, All): fill the date pickers and load the chart
+        // days = how many days back from today, or null for "All"
+        function quickRange(days) {
+            const end = todayString();
+            let start;
+            if (days === null) {
+                start = "1950-01-01";   // "All": earlier than any data we could have
+            } else {
+                const d = new Date();
+                d.setDate(d.getDate() - days);   // go back that many days
+                const pad = (n) => String(n).padStart(2, "0");
+                start = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+            }
+            $("start-date").value = start;
+            $("end-date").value = end;
+            getRates();
+        }
+
+        // "Get rates" button: read the date pickers, call /rates, then draw the result
         async function getRates() {
-            // Grab whatever the user typed into the date input box
-            const startDate = document.getElementById("start-date").value;
-            const errorBox = document.getElementById("error-message");
-            const list = document.getElementById("results");
+            const startDate = $("start-date").value;   // date pickers always give YYYY-MM-DD
+            const endDate = $("end-date").value;       // "" if the user left it empty
+            const errorBox = $("error-message");
+            errorBox.textContent = "";                 // clear any old error
 
-            // Clear any previous error and previous results before trying again
-            errorBox.textContent = "";
-            list.innerHTML = "";
-
-            // Call our FastAPI /rates endpoint, inserting the user's typed date
-            const response = await fetch(`/rates?start_date=${startDate}`);
-
-            // Check if the response was NOT successful (status codes 400+ mean an error occurred)
-            if (!response.ok) {
-                // Read the specific error message our API sent back
-                const errorData = await response.json();
-                // Display it in red, right below the input box
-                errorBox.textContent = errorData.detail;
-                return; // Stop here — don't try to process results that don't exist
+            if (!startDate) {
+                errorBox.textContent = "Pick a start date first.";
+                return;
             }
 
-            // If we got here, the request succeeded — process and display the data
-            const data = await response.json();
+            // Build the URL: end_date is only added if the user picked one
+            // encodeURIComponent makes the value safe to put inside a URL
+            let url = `/rates?start_date=${encodeURIComponent(startDate)}`;
+            if (endDate) url += `&end_date=${encodeURIComponent(endDate)}`;
 
-            data.forEach(item => {
-                // Create a row for each date/rate pair
-                const li = document.createElement("li");
-                li.className = "flex justify-between py-2 text-sm";
+            try {
+                const data = await api(url);
+                drawRates(data);
+            } catch (err) {
+                errorBox.textContent = err.message;   // shows our API's 400/404 message in red
+                drawRates([]);                        // clear the old chart
+            }
+        }
 
-                // Build the row's content: date on the left, rate on the right
-                li.innerHTML = `
-                    <span class="text-gray-700">${item.date}</span>
-                    <span class="font-medium">${item.rate}</span>
-                `;
+        // Draw the summary line, the table and the line chart for a list of {date, rate}
+        function drawRates(data) {
+            // Summary line: compare the first and last rate in the range
+            if (data.length) {
+                const first = data[0].rate, last = data[data.length - 1].rate;
+                const pct = ((last - first) / first * 100).toFixed(2);
+                const word = last > first ? "weakened" : last < first ? "strengthened" : "held steady";
+                $("range-summary").innerHTML =
+                    `${data.length.toLocaleString()} days · ${esc(first)} → ${esc(last)} ` +
+                    `(<span class="${last > first ? "up" : "down"} font-semibold">${esc(pct)}%</span>): the CAD ${word}.`;
+            } else {
+                $("range-summary").textContent = "";
+            }
 
-                list.appendChild(li);
+            // The hidden "Show daily rates table"
+            $("rates-table").innerHTML = makeTable(data, LABELS);
+
+            // Replace the old chart with a new one
+            if (ratesChart) ratesChart.destroy();
+            ratesChart = new Chart($("rates-chart"), {
+                type: "line",
+                data: {
+                    labels: data.map((d) => d.date),      // x-axis: dates
+                    datasets: [{
+                        data: data.map((d) => d.rate),    // y-axis: rates
+                        borderColor: INK, borderWidth: 2, pointRadius: 0, tension: 0.15,
+                        fill: true, backgroundColor: "rgba(6, 34, 46, 0.06)",   // light shading under the line
+                    }],
+                },
+                options: chartOptions(),
             });
         }
-    </script>
 
+
+        // -----------------------------------------------------------------
+        // Insights tabs: one tab per SQL metric (same numbering as analysis.sql)
+        // -----------------------------------------------------------------
+
+        // What each tab means, shown above its chart
+        const NOTES = {
+            yearly: "Average, low, high and swing (high minus low) for each year. A big swing means a volatile year.",
+            monthly: "Monthly averages for the chosen year. Try 2020 and look at March, when COVID hit.",
+            extremes: "The single day the Canadian dollar was weakest and the day it was strongest.",
+            moves: "The 10 biggest one-day changes, found with the SQL window function LAG(). These often line up with news events.",
+            change: "First vs last rate of each year. Red = the CAD weakened over the year, green = it strengthened.",
+            rolling: "Daily rate vs its 30-day rolling average for the last 90 trading days. The average smooths out daily noise.",
+            weekday: "Average rate for each weekday. Nearly identical averages mean there's no real day-of-week effect.",
+        };
+
+        // Fill the Monthly tab's year dropdown with the years we actually have data for
+        async function loadYears() {
+            try {
+                const years = await api("/stats/yearly");          // one row per year
+                const select = $("year-select");
+                const current = select.value;                       // keep the user's choice if there is one
+                select.innerHTML = years.map((y) => `<option>${esc(y.year)}</option>`).join("");
+                select.value = current || (years.length ? years[years.length - 1].year : "");   // default: latest year
+            } catch (err) { /* the Monthly tab itself will show the error */ }
+        }
+
+        // Show one Insights tab: call its endpoint, then draw its chart and table
+        async function showTab(name) {
+            // Highlight the clicked tab and un-highlight the rest
+            document.querySelectorAll(".tab").forEach((t) =>
+                t.classList.toggle("active", t.dataset.tab === name));
+            // The year dropdown only appears on the Monthly tab
+            $("year-picker").classList.toggle("hidden", name !== "monthly");
+            $("insight-note").textContent = NOTES[name];
+            $("insight-error").textContent = "";
+
+            let rows = [], chart = null;
+            try {
+                if (name === "yearly") {                // 1. /stats/yearly: bar per year
+                    rows = await api("/stats/yearly");
+                    chart = barChart(rows.map((r) => r.year), rows.map((r) => r.avg_rate), INK);
+                } else if (name === "monthly") {        // 2. /stats/monthly?year=...: bar per month
+                    const year = $("year-select").value;
+                    // No years in the dropdown means the database is empty
+                    if (!year) throw new Error("No data yet. Click Update data to load rates.");
+                    rows = await api(`/stats/monthly?year=${encodeURIComponent(year)}`);
+                    chart = barChart(rows.map((r) => r.month), rows.map((r) => r.avg_rate), INK);
+                } else if (name === "extremes") {       // 3. /stats/extremes: green strongest, red weakest
+                    rows = await api("/stats/extremes");
+                    chart = barChart(rows.map((r) => `${r.label} (${r.date})`), rows.map((r) => r.rate),
+                        rows.map((r) => r.label === "CAD strongest" ? "#0b7a4b" : "#c4124f"));
+                } else if (name === "moves") {          // 4. /stats/biggest-moves: % change, red up / green down
+                    rows = await api("/stats/biggest-moves?limit=10");
+                    chart = barChart(rows.map((r) => r.date), rows.map((r) => r.pct_change),
+                        rows.map((r) => r.pct_change > 0 ? "#c4124f" : "#0b7a4b"), true);
+                } else if (name === "change") {         // 5. /stats/yearly-change: % change per year
+                    rows = await api("/stats/yearly-change");
+                    chart = barChart(rows.map((r) => r.year), rows.map((r) => r.pct_change),
+                        rows.map((r) => r.pct_change > 0 ? "#c4124f" : "#0b7a4b"), true);
+                } else if (name === "rolling") {        // 6. /stats/rolling-average: two lines, rate vs average
+                    rows = await api("/stats/rolling-average?limit=90");
+                    const ordered = rows.slice().reverse();   // the API gives newest first; charts read oldest first
+                    chart = {
+                        type: "line",
+                        data: {
+                            labels: ordered.map((r) => r.date),
+                            datasets: [
+                                { label: "Daily rate", data: ordered.map((r) => r.rate), borderColor: INK,
+                                  borderWidth: 2, pointRadius: 0 },
+                                { label: "30-day average", data: ordered.map((r) => r.rolling_30d_avg),
+                                  borderColor: PINK, borderWidth: 3, pointRadius: 0 },
+                            ],
+                        },
+                        options: chartOptions({ plugins: { legend: { display: true, labels: { color: INK } } } }),
+                    };
+                } else if (name === "weekday") {        // 7. /stats/weekday: bar per weekday
+                    rows = await api("/stats/weekday");
+                    chart = barChart(rows.map((r) => r.weekday), rows.map((r) => r.avg_rate), INK);
+                }
+            } catch (err) {
+                $("insight-error").textContent = err.message;   // e.g. the 404 "No rates stored for 1990"
+            }
+
+            // Draw the table and replace the old chart
+            $("insight-table").innerHTML = makeTable(rows, LABELS);
+            if (insightChart) insightChart.destroy();
+            insightChart = chart ? new Chart($("insight-chart"), chart) : null;
+        }
+
+        // Settings for a bar chart. percent = true adds a % sign and starts the axis at zero
+        function barChart(labels, values, colors, percent) {
+            const options = chartOptions();
+            if (percent) {
+                options.scales.y.beginAtZero = true;
+                options.scales.y.ticks.callback = (v) => v + "%";
+            } else {
+                // Rates sit in a narrow band (~1.2–1.5), so don't start the axis at zero,
+                // otherwise every bar would look the same height
+                options.scales.y.beginAtZero = false;
+            }
+            return {
+                type: "bar",
+                data: { labels, datasets: [{ data: values, backgroundColor: colors, borderRadius: 6 }] },
+                options,
+            };
+        }
+
+
+        // -----------------------------------------------------------------
+        // Start-up: runs once when the page opens
+        // -----------------------------------------------------------------
+
+        // Clicking any tab shows that tab
+        document.querySelectorAll(".tab").forEach((t) =>
+            t.addEventListener("click", () => showTab(t.dataset.tab)));
+
+        // Date pickers can't go past today (there are no future rates)
+        $("start-date").max = todayString();
+        $("end-date").max = todayString();
+
+        // Load everything in order: key numbers, year list, the last year's chart, then the first tab
+        (async () => {
+            await loadOverview();
+            await loadYears();
+            quickRange(365);
+            showTab("yearly");
+        })();
+    </script>
 </body>
 </html>

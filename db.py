@@ -78,6 +78,26 @@ def get_rates(conn, start_date, end_date=None):
     """, (start_date,))
 
 
+# Overview of what's stored: number of days, first and latest date, and the latest rate
+# (powers the headline numbers at the top of the website)
+def get_summary(conn):
+    row = conn.execute("""
+        SELECT COUNT(*)  AS days,
+               MIN(date) AS first_date,
+               MAX(date) AS latest_date
+        FROM rates
+    """).fetchone()
+    summary = dict(row)
+
+    # The rate on the most recent day (None if the table is empty)
+    latest = conn.execute(
+        "SELECT rate FROM rates ORDER BY date DESC LIMIT 1"
+    ).fetchone()
+    summary["latest_rate"] = latest["rate"] if latest else None
+
+    return summary
+
+
 # ---------------------------------------------------------------------------
 # METRICS (the same queries as analysis.sql, numbered the same way)
 # rate = CAD needed to buy 1 USD, so a HIGHER rate means a WEAKER Canadian dollar
